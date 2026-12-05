@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { ChartCard } from '../../components/ChartCard'
+import { ChartCard, type ChartItem } from '../../components/ChartCard'
 import { ErrorState, LoadingState } from '../../components/States'
 import { formatRating } from '../../lib/rating'
 import { publicAlbumSchema, publicGearSchema } from '../../lib/schemas'
 import { averageRating } from '../../lib/rating'
-import { cumulativeInvestment, decadeCounts, genrePie, investmentTotals, ratingDistribution, topArtists } from '../../lib/stats'
+import { cumulativeInvestment, decadeGroups, genreGroups, investmentTotals, purchasesByMonth, ratingGroups, topArtists } from '../../lib/stats'
 import { usePublicList } from '../../lib/usePublicData'
 import { SectionOff, usePublicContext } from './PublicLayout'
 
@@ -34,7 +34,7 @@ export function PublicStatsPage() {
     const totals = investmentTotals(copies, g)
     return {
       a, copies, g, totals,
-      pie: genrePie(a), decades: decadeCounts(a), ratings: ratingDistribution(a), artists: topArtists(a.map((x) => ({ primaryArtist: x.artistNames[0] ?? 'Unknown' })), 8),
+      pie: genreGroups(a), decades: decadeGroups(a), ratings: ratingGroups(a.map((x) => ({ id: x.id, rating: x.rating }))), artists: topArtists(a.map((x) => ({ primaryArtist: x.artistNames[0] ?? 'Unknown' })), 8),
       avg: averageRating(a.map((x) => x.rating)), rated: a.filter((x) => x.rating !== undefined).length,
     }
   }, [albums.items, gear.items, site.sections.gear])
@@ -47,6 +47,16 @@ export function PublicStatsPage() {
   const cur = currency && s.totals.some((t) => t.currency === currency) ? currency : s.totals[0]?.currency
   const row = s.totals.find((t) => t.currency === cur)
   const series = cur ? cumulativeInvestment(s.copies, s.g, cur) : []
+  // The vinyls behind each value, for the table view. Public albums have no detail page, so these are plain text.
+  const byId = new Map(s.a.map((x) => [x.id, x]))
+  const albumItem = (id: string, extra?: string): ChartItem => { const x = byId.get(id); return { title: x?.title ?? 'Album', sub: [x?.artistNames.join(', '), extra].filter(Boolean).join(' · ') || undefined } }
+  const albumItems = (ids: string[]) => ids.map((id) => albumItem(id))
+  const monthBuys = cur ? purchasesByMonth(s.copies, s.g, cur) : new Map()
+  const monthItems = (month: string): ChartItem[] => {
+    const b = monthBuys.get(month)
+    if (!b) return []
+    return [...b.records.map((r: { albumId: string; price: number }) => albumItem(r.albumId, cur ? money(r.price, cur) : String(r.price))), ...b.gear.map((g: { name: string; price: number }) => ({ title: g.name, sub: `gear · ${cur ? money(g.price, cur) : g.price}` }))]
+  }
   const slice = (name: string, i: number) => (name === 'Other' ? PIE[PIE.length - 1] : PIE[i % (PIE.length - 1)])
 
   return (
@@ -75,7 +85,7 @@ export function PublicStatsPage() {
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
         {series.length > 0 && cur && (
           <div className="lg:col-span-2">
-            <ChartCard title="Total invested over time" note={`Running total in ${cur}.`} columns={['Month', 'Running total']} rows={series.map((m) => [m.month, money(m.total, cur)])}>
+            <ChartCard title="Total invested over time" note={`Running total in ${cur}.`} columns={['Month', 'Running total']} rows={series.map((m) => ({ label: m.month, value: money(m.total, cur), items: monthItems(m.month) }))}>
               <ResponsiveContainer width="100%" height={280}>
                 <AreaChart data={series}><CartesianGrid stroke="#2e3140" vertical={false} /><XAxis dataKey="month" tick={axis} /><YAxis tick={axis} width={56} /><Tooltip {...tip} />
                   <Area type="monotone" dataKey="records" name="Records" stackId="1" stroke={GOLD} fill={GOLD} fillOpacity={0.55} isAnimationActive={false} />
@@ -84,7 +94,7 @@ export function PublicStatsPage() {
             </ChartCard>
           </div>
         )}
-        <ChartCard title="Genres" note="Each album counts once, under its first genre." columns={['Genre', 'Albums']} rows={s.pie.map((g) => [g.name, g.count])}>
+        <ChartCard title="Genres" note="Each album counts once, under its first genre." columns={['Genre', 'Albums']} rows={s.pie.map((g) => ({ label: g.name, value: g.count, items: albumItems(g.ids) }))}>
           <div className="flex flex-col items-center gap-4 sm:flex-row">
             <ResponsiveContainer width="100%" height={240}>
               <PieChart><Tooltip {...tip} /><Pie data={s.pie} dataKey="count" nameKey="name" innerRadius={58} outerRadius={105} paddingAngle={2} stroke="#1c1e27" isAnimationActive={false}>{s.pie.map((g, i) => <Cell key={g.name} fill={slice(g.name, i)} />)}</Pie></PieChart>
@@ -92,12 +102,12 @@ export function PublicStatsPage() {
             <ul className="w-full shrink-0 text-sm sm:w-44">{s.pie.map((g, i) => <li key={g.name} className="flex items-center gap-2 py-0.5"><span className="size-3 shrink-0 rounded-sm" style={{ background: slice(g.name, i) }} /><span className="truncate">{g.name}</span><span className="ml-auto text-dust">{g.count}</span></li>)}</ul>
           </div>
         </ChartCard>
-        <ChartCard title="Albums by decade" note={s.decades.missing ? `${s.decades.missing} without a year are left out.` : undefined} columns={['Decade', 'Albums']} rows={s.decades.rows.map((d) => [d.decade, d.count])}>
+        <ChartCard title="Albums by decade" note={s.decades.missing ? `${s.decades.missing} without a year are left out.` : undefined} columns={['Decade', 'Albums']} rows={s.decades.rows.map((d) => ({ label: d.decade, value: d.count, items: albumItems(d.ids) }))}>
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={s.decades.rows}><CartesianGrid stroke="#2e3140" vertical={false} /><XAxis dataKey="decade" tick={axis} /><YAxis allowDecimals={false} tick={axis} width={32} /><Tooltip {...tip} /><Bar dataKey="count" fill={GOLD} radius={[4, 4, 0, 0]} isAnimationActive={false} /></BarChart>
           </ResponsiveContainer>
         </ChartCard>
-        <ChartCard title="Rating distribution" note="Out of 10, rated albums only." columns={['Rating', 'Albums']} rows={s.rated ? s.ratings.map((r) => [r.bucket, r.count]) : []}>
+        <ChartCard title="Rating distribution" note="Out of 10, rated albums only." columns={['Rating', 'Albums']} rows={s.rated ? s.ratings.map((r) => ({ label: r.bucket, value: r.count, items: albumItems(r.ids) })) : []}>
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={s.ratings}><CartesianGrid stroke="#2e3140" vertical={false} /><XAxis dataKey="bucket" tick={axis} /><YAxis allowDecimals={false} tick={axis} width={32} /><Tooltip {...tip} /><Bar dataKey="count" fill={GOLD} radius={[4, 4, 0, 0]} isAnimationActive={false} /></BarChart>
           </ResponsiveContainer>

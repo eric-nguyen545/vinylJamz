@@ -66,3 +66,10 @@ export interface MusicMetadataProvider {
   getReleaseCandidates(releaseGroupId: string, source?: ProviderSource): Promise<ReleaseCandidate[]>
   getRelease(releaseId: string, source?: ProviderSource): Promise<ReleaseDetails | null>
 }
+
+export interface DiscoveryParams { artist?: string; genre?: string; style?: string }
+
+/** Finds records related to a search seed. Implemented by Discogs and, as backup, MusicBrainz. */
+export interface DiscoveryProvider {
+  discover(params: DiscoveryParams, limit?: number): Promise<import('../recommend').Candidate[]>
+}

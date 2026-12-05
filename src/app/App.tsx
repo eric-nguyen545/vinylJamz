@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './AuthContext'
 import { RequireOwner } from './RequireOwner'
 import { AppShell } from '../components/AppShell'
+import { EnvBanner } from '../components/EnvBanner'
 import { LoadingState } from '../components/States'
 import { LoginPage } from '../pages/LoginPage'
 import { DashboardPage } from '../pages/DashboardPage'
@@ -48,6 +49,7 @@ export function App() {
   return (
     <AuthProvider>
       <HashRouter>
+        <EnvBanner />
         <Suspense fallback={<div className="p-8"><LoadingState label="Loading" /></div>}>
           <Routes>
             <Route path="/login" element={<LoginPage />} />

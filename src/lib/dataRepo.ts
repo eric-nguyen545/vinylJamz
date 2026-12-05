@@ -1,6 +1,7 @@
 import { getDoc, getDocs, serverTimestamp, Timestamp, writeBatch, type Firestore } from 'firebase/firestore'
 import { prefsDoc, userCol, userDoc } from '../firebase/paths'
 import { BACKUP_COLLECTIONS, type CollectionKey, type ExistingData, type ImportOp, type RawDoc } from './backup'
+import { markAllDirty } from './publishQueue'
 
 export interface AllData { docs: Record<CollectionKey, RawDoc[]>; preferences: Record<string, unknown> | null }
 
@@ -55,5 +56,6 @@ export async function runImport(
     done += Math.min(BATCH, ops.length - i)
     onProgress(done, ops.length)
   }
+  markAllDirty()
   return done
 }

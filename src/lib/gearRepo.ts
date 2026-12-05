@@ -1,6 +1,7 @@
 import { addDoc, deleteDoc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, type DocumentSnapshot, type Firestore } from 'firebase/firestore'
 import { userCol, userDoc } from '../firebase/paths'
 import { gearInputSchema, type GearInput, type Stored } from './schemas'
+import { markDirty } from './publishQueue'
 
 export type StoredGear = Stored<GearInput>
 
@@ -19,6 +20,7 @@ export async function listGear(db: Firestore, uid: string): Promise<StoredGear[]
 
 export async function createGear(db: Firestore, uid: string, input: GearInput): Promise<string> {
   const ref = await addDoc(userCol(db, uid, 'gear'), { ...gearInputSchema.parse(input), createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
+  markDirty('gear', ref.id)
   return ref.id
 }
 
@@ -27,6 +29,7 @@ export async function updateGear(db: Firestore, uid: string, id: string, input: 
   const ref = userDoc(db, uid, 'gear', id)
   const existing = await getDoc(ref)
   await setDoc(ref, { ...gearInputSchema.parse(input), createdAt: existing.data()?.createdAt ?? serverTimestamp(), updatedAt: serverTimestamp() })
+  markDirty('gear', id)
 }
 
-export const deleteGear = (db: Firestore, uid: string, id: string) => deleteDoc(userDoc(db, uid, 'gear', id))
+export const deleteGear = async (db: Firestore, uid: string, id: string) => { await deleteDoc(userDoc(db, uid, 'gear', id)); markDirty('gear', id) }

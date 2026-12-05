@@ -8,6 +8,7 @@ import {
   type AlbumInput, type CopyInput, type Stored, type WantlistInput,
 } from './schemas'
 import { snapToAlbum, stableAlbumId } from './albumsRepo'
+import { markDirty } from './publishQueue'
 
 export type StoredWant = Stored<WantlistInput>
 export type WantEditable = Omit<WantlistInput, 'albumId' | 'albumTitle' | 'primaryArtist' | 'artworkUrl' | 'releaseYear' | 'purchasedCopyId'>
@@ -61,6 +62,7 @@ export async function createWantlistEntry(
     createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   })
   await batch.commit()
+  markDirty('wantlist', wantRef.id)
   return { albumId: albumRef.id, wantId: wantRef.id }
 }
 
@@ -71,6 +73,7 @@ export async function updateWantlistItem(db: Firestore, uid: string, wantId: str
   const update: Record<string, unknown> = { updatedAt: serverTimestamp() }
   for (const f of fields) update[f] = parsed[f] === undefined ? deleteField() : parsed[f]
   await updateDoc(userDoc(db, uid, 'wantlist', wantId), update)
+  markDirty('wantlist', wantId)
 }
 
 /** "Bought it": creates the copy, updates the album, and marks the item purchased atomically. */
@@ -90,6 +93,8 @@ export async function purchaseWantlistItem(
     tx.update(albumRef, { copyCount: Number(album.data().copyCount ?? 0) + 1, owned: true, archived: false, updatedAt: serverTimestamp() })
     tx.update(wantRef, { status: 'purchased', purchasedCopyId: copyRef.id, updatedAt: serverTimestamp() })
   })
+  markDirty('wantlist', wantId)
+  markDirty('album', albumId)
   return copyRef.id
 }
 
@@ -105,4 +110,5 @@ export async function deleteWantlistItem(db: Firestore, uid: string, want: Store
   const orphan = album.exists() && album.data().owned !== true && Number(album.data().copyCount ?? 0) === 0 && others.docs.every((d) => d.id === want.id)
   if (orphan) { batch.delete(userDoc(db, uid, 'reviews', want.albumId)); batch.delete(albumRef) }
   await batch.commit()
+  markDirty('wantlist', want.id)
 }

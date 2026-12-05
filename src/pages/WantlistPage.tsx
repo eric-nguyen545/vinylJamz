@@ -5,6 +5,7 @@ import { useAuth } from '../app/AuthContext'
 import { AlbumArtwork } from '../components/AlbumArtwork'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { PageHeader } from '../components/PageHeader'
+import { RecommendationsPanel } from '../components/RecommendationsPanel'
 import { PressingForm } from '../components/PressingForm'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
 import { WantlistFields } from '../components/WantlistFields'
@@ -81,6 +82,8 @@ function WantlistBody({ uid }: { uid: string }) {
   return (
     <>
       <PageHeader title="Wantlist" description="Records you’re hunting for, highest priority first." actions={add} />
+      <RecommendationsPanel uid={uid} wants={items} onAdded={load} />
+
       <label className="mb-6 flex items-center gap-2 text-sm">
         Show
         <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)} className="rounded-lg border border-groove bg-sleeve px-3 py-2">

@@ -7,7 +7,9 @@ import { PageHeader } from '../components/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
 import { getFirebase } from '../firebase/config'
 import { formatDay } from '../lib/format'
+import { favoriteText, streakText } from '../components/InsightTiles'
 import { randomOwnedAlbum, useDashboard } from '../lib/useDashboard'
+import { useListeningInsights } from '../lib/useListeningInsights'
 import { usePreferences } from '../lib/usePreferences'
 import type { StoredAlbum } from '../lib/albumsRepo'
 
@@ -37,6 +39,9 @@ function greeting(h = new Date().getHours()) { return h < 5 ? 'Still up' : h < 1
 function DashboardBody({ uid }: { uid: string }) {
   const prefs = usePreferences(uid)
   const { data, error, retry } = useDashboard(uid, prefs.defaultCurrency)
+  const insights = useListeningInsights(uid)
+  const streak = streakText(insights)
+  const favorite = favoriteText(insights)
   const [pick, setPick] = useState<StoredAlbum | null | undefined>(undefined)
   const [rolling, setRolling] = useState(false)
 
@@ -63,9 +68,9 @@ function DashboardBody({ uid }: { uid: string }) {
         <>
           <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <Stat label="Albums" value={data.counts.albums} to="/collection" />
-            <Stat label="Physical copies" value={data.counts.copies} />
             <Stat label="On your wantlist" value={data.counts.wantlist} to="/wantlist" />
-            <Stat label="Listens this month" value={data.counts.listensThisMonth} to="/journal" />
+            <Stat label="Logging streak" value={streak.value} sub={streak.sub ? `${streak.sub} · ${data.counts.listensThisMonth} this month` : `${data.counts.listensThisMonth} this month`} to="/journal" />
+            <Stat label="Favorite genre now" value={favorite.value} sub={favorite.sub} to="/journal" />
           </dl>
 
           {data.money

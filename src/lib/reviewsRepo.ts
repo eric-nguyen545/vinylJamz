@@ -1,6 +1,7 @@
 import { getDoc, serverTimestamp, setDoc, deleteDoc, type DocumentSnapshot, type Firestore } from 'firebase/firestore'
 import { userDoc } from '../firebase/paths'
 import { reviewInputSchema, type ReviewInput, type Stored } from './schemas'
+import { markDirty } from './publishQueue'
 
 export type StoredReview = Stored<ReviewInput>
 
@@ -28,6 +29,7 @@ export async function saveReview(db: Firestore, uid: string, albumId: string, in
     createdAt: existing.data()?.createdAt ?? serverTimestamp(),
     updatedAt: serverTimestamp(),
   })
+  markDirty('album', albumId)
 }
 
-export const deleteReview = (db: Firestore, uid: string, albumId: string) => deleteDoc(reviewRef(db, uid, albumId))
+export const deleteReview = async (db: Firestore, uid: string, albumId: string) => { await deleteDoc(reviewRef(db, uid, albumId)); markDirty('album', albumId) }

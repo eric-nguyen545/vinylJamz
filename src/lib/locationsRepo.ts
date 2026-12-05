@@ -4,6 +4,7 @@ import {
 } from 'firebase/firestore'
 import { userCol, userDoc } from '../firebase/paths'
 import { purchaseLocationInputSchema, type PurchaseLocationInput, type Stored } from './schemas'
+import { markDirty } from './publishQueue'
 
 export type StoredLocation = Stored<PurchaseLocationInput>
 
@@ -24,6 +25,7 @@ export async function createLocation(db: Firestore, uid: string, input: Purchase
   const ref = await addDoc(userCol(db, uid, 'purchaseLocations'), {
     ...purchaseLocationInputSchema.parse(input), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   })
+  markDirty('place', ref.id)
   return ref.id
 }
 
@@ -32,6 +34,7 @@ export async function updateLocation(db: Firestore, uid: string, id: string, inp
   const ref = userDoc(db, uid, 'purchaseLocations', id)
   const existing = await getDoc(ref)
   await setDoc(ref, { ...purchaseLocationInputSchema.parse(input), createdAt: existing.data()?.createdAt ?? serverTimestamp(), updatedAt: serverTimestamp() })
+  markDirty('place', id)
 }
 
 export async function countCopiesAt(db: Firestore, uid: string, locationId: string): Promise<number> {
@@ -46,5 +49,6 @@ export async function deleteLocation(db: Firestore, uid: string, id: string): Pr
   copies.docs.forEach((c) => batch.update(c.ref, { purchaseLocationId: deleteField(), updatedAt: serverTimestamp() }))
   batch.delete(userDoc(db, uid, 'purchaseLocations', id))
   await batch.commit()
+  markDirty('place', id)
   return copies.size
 }

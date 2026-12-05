@@ -199,6 +199,26 @@ export const publicSectionsSchema = z.object({
 export type PublicSections = z.infer<typeof publicSectionsSchema>
 export const defaultPublicSections: PublicSections = { collection: true, wantlist: false, journal: false, gear: false, places: false, stats: false }
 
+/** Everything on. This is the starting point for a new site: public by default. */
+export const allPublicFieldOptions: PublicFieldOptions = {
+  artwork: true, tracklist: true, rating: true, review: true, vibes: true, topTracks: true, pressingSummary: true,
+  discogsStats: true, journalNotes: true, money: true,
+}
+export const allPublicSections: PublicSections = { collection: true, wantlist: true, journal: true, gear: true, places: true, stats: true }
+
+/** Items the owner chose to keep private while everything else is public. */
+export const hiddenSchema = z.object({
+  albums: z.array(z.string().max(120)).max(5000).default([]),
+  wantlist: z.array(z.string().max(120)).max(5000).default([]),
+  gear: z.array(z.string().max(120)).max(5000).default([]),
+  places: z.array(z.string().max(120)).max(5000).default([]),
+})
+export type Hidden = z.infer<typeof hiddenSchema>
+/** A fresh set of empty hidden lists. Use this when you need something you may change. */
+export const emptyHiddenLists = (): Hidden => ({ albums: [], wantlist: [], gear: [], places: [] })
+/** Shared, read-only empty value: changing it throws instead of silently altering every default. */
+export const emptyHidden: Hidden = Object.freeze({ albums: Object.freeze([]), wantlist: Object.freeze([]), gear: Object.freeze([]), places: Object.freeze([]) }) as unknown as Hidden
+
 export const VISIBILITY_MODES = ['off', 'unlisted', 'public'] as const
 export type VisibilityMode = (typeof VISIBILITY_MODES)[number]
 
@@ -210,11 +230,19 @@ export const sharingSettingsSchema = z.preprocess(
     mode: z.enum(VISIBILITY_MODES).default('off'),
     displayName: z.string().trim().min(1).max(80).default('My vinyl collection'),
     bio: z.string().trim().max(500).optional(),
-    sections: publicSectionsSchema.default(defaultPublicSections),
-    fieldOptions: publicFieldOptionsSchema.default(defaultPublicFieldOptions),
+    sections: publicSectionsSchema.default(() => ({ ...defaultPublicSections })),
+    fieldOptions: publicFieldOptionsSchema.default(() => ({ ...defaultPublicFieldOptions })),
+    /** true: everything is public except `hidden`, and changes are published automatically. false: only the items you picked. */
+    publicByDefault: z.boolean().default(false),
+    hidden: hiddenSchema.default(emptyHiddenLists),
   }),
 )
 export type SharingSettings = z.infer<typeof sharingSettingsSchema>
+
+/** Settings for a brand-new site: public website, every section and field on, every item public. */
+export function defaultSharingSettings(shareId: string): SharingSettings {
+  return { shareId, mode: 'public', displayName: 'My vinyl collection', sections: { ...allPublicSections }, fieldOptions: { ...allPublicFieldOptions }, publicByDefault: true, hidden: emptyHiddenLists() }
+}
 
 /** Shape of a published album document (lenient: it is read by anonymous visitors). */
 export const publicAlbumSchema = z.object({

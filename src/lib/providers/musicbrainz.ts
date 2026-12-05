@@ -1,9 +1,11 @@
 import { z } from 'zod'
+import { makeNormalizedKey } from '../normalize'
 import { list, nnum, nstr, num, str, text } from './lenient'
 import type { CopyInput } from '../schemas'
 import {
   ProviderError,
   type AlbumSearchResult,
+  type DiscoveryProvider,
   type MusicMetadataProvider,
   type ReleaseCandidate,
   type ReleaseDetails,
@@ -38,6 +40,8 @@ const releaseShape = z.object({
 })
 const groupShape = z.object({
   id: z.string(),
+  score: num,
+  tags: list(z.object({ name: z.string(), count: num })),
   title: str,
   'first-release-date': nstr.transform((v) => v ?? undefined),
   'artist-credit': list(credit),
@@ -77,7 +81,7 @@ const formatLabel = (m?: z.infer<typeof medium>[]) => {
   return f.length ? f.join(' + ') : undefined
 }
 
-export function createMusicBrainzProvider(opts: ClientOptions = {}): MusicMetadataProvider {
+export function createMusicBrainzProvider(opts: ClientOptions = {}): MusicMetadataProvider & DiscoveryProvider {
   const fetchFn = opts.fetchFn ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const now = opts.now ?? (() => Date.now())
@@ -151,6 +155,24 @@ export function createMusicBrainzProvider(opts: ClientOptions = {}): MusicMetada
   }
 
   return {
+    /** Backup discovery: albums by an artist, or albums tagged with a style or genre (compilations and live albums excluded). */
+    async discover({ artist, genre, style }, limit = 25) {
+      const tag = (style ?? genre)?.trim().toLowerCase()
+      const clause = artist?.trim() ? `artistname:"${esc(artist.trim())}"` : tag ? `tag:"${esc(tag)}"` : ''
+      if (!clause) return []
+      const data = parse(groupSearch, await getJson('release-group', { query: `${clause} AND primarytype:album AND NOT secondarytype:compilation AND NOT secondarytype:live`, limit: String(Math.min(limit, 50)) }))
+      return data['release-groups'].flatMap((g) => {
+        const names = artistsOf(g['artist-credit'])
+        if (!g.title || !names.length) return []
+        const tags = [...g.tags].sort((a, b) => (b.count ?? 0) - (a.count ?? 0)).map((t) => t.name)
+        return [{
+          key: makeNormalizedKey(names[0]!, g.title), title: g.title, artistNames: names, primaryArtist: names[0]!, releaseYear: yearOf(g['first-release-date']),
+          artworkUrl: `${COVER_ART}/release-group/${g.id}/front-250`, genres: tags.slice(0, 3), styles: [], musicBrainzReleaseGroupId: g.id,
+          popularity: (g.score ?? 0) / 10, source: 'musicbrainz' as const,
+        }]
+      })
+    },
+
     async searchAlbums(query: string, mode: SearchMode) {
       const q = query.trim()
       if (!q) return []

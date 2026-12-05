@@ -10,6 +10,7 @@ interface ImportMetaEnv {
   readonly VITE_APP_BASE_PATH?: string
   readonly VITE_PUBLIC_APP_URL?: string
   readonly VITE_USE_EMULATORS?: string
+  readonly VITE_ALLOW_PROD_IN_DEV?: string
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv

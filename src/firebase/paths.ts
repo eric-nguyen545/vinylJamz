@@ -26,3 +26,4 @@ export const publicSubCol = (db: Firestore, shareId: string, name: PublicSub) =>
 export const publicSubDoc = (db: Firestore, shareId: string, name: PublicSub, id: string) => doc(db, 'publicCollections', shareId, name, id)
 /** Pointer document that tells anonymous visitors which share to show on the public website. */
 export const publicSiteDoc = (db: Firestore) => doc(db, 'publicSite', 'main')
+export const recommendationsDoc = (db: Firestore, uid: string) => doc(db, 'users', uid, 'settings', 'recommendations')

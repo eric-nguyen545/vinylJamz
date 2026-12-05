@@ -116,23 +116,73 @@ export function gearByCategory(gear: PricedGear[], currency: string): { category
 export const gearWithoutPrice = (gear: PricedGear[]) => gear.filter((g) => g.purchasePrice === undefined).length
 
 const OTHER_COLOR_KEY = 'Other'
+
+export interface Grouped { name: string; count: number; ids: string[] }
+
 /**
- * Slices for a "genres you own" pie. Each album counts once, under its FIRST genre, so the slices
- * add up to the collection. Beyond topN, genres are merged into "Other"; albums with no genre are "No genre".
+ * Slices for a "genres you own" pie, with the albums in each slice. Each album counts once, under its
+ * FIRST genre, so the slices add up to the collection. Beyond topN, genres merge into "Other"; albums
+ * with no genre are "No genre".
  */
-export function genrePie(albums: { genres: string[] }[], topN = 8): { name: string; count: number }[] {
-  const counts = new Map<string, { name: string; count: number }>()
+export function genreGroups(albums: { id: string; genres: string[] }[], topN = 8): Grouped[] {
+  const groups = new Map<string, Grouped>()
   for (const a of albums) {
     const first = a.genres.map((g) => g.trim()).find(Boolean)
     const key = first ? first.toLowerCase() : '\u0000none'
-    const e = counts.get(key) ?? { name: first ?? 'No genre', count: 0 }
-    e.count++
-    counts.set(key, e)
+    const e = groups.get(key) ?? { name: first ?? 'No genre', count: 0, ids: [] }
+    e.count++; e.ids.push(a.id)
+    groups.set(key, e)
   }
-  const sorted = [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+  const sorted = [...groups.values()].sort((x, y) => y.count - x.count || x.name.localeCompare(y.name))
   if (sorted.length <= topN) return sorted
-  const rest = sorted.slice(topN).reduce((n, g) => n + g.count, 0)
-  return [...sorted.slice(0, topN), { name: OTHER_COLOR_KEY, count: rest }]
+  const rest = sorted.slice(topN)
+  return [...sorted.slice(0, topN), { name: OTHER_COLOR_KEY, count: rest.reduce((n, g) => n + g.count, 0), ids: rest.flatMap((g) => g.ids) }]
+}
+
+export function genrePie(albums: { genres: string[] }[], topN = 8): { name: string; count: number }[] {
+  return genreGroups(albums.map((a, i) => ({ id: String(i), genres: a.genres })), topN).map(({ name, count }) => ({ name, count }))
+}
+
+/** Every genre, ranked, with its albums. An album with several genres appears under each. */
+export function genreGroupsAll(albums: { id: string; genres: string[] }[], n = 10): Grouped[] {
+  const m = new Map<string, Grouped>()
+  for (const a of albums) for (const g of new Set(a.genres.map((x) => x.trim().toLowerCase()).filter(Boolean))) {
+    const e = m.get(g) ?? { name: g, count: 0, ids: [] }
+    e.count++; e.ids.push(a.id)
+    m.set(g, e)
+  }
+  return [...m.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, n)
+}
+
+export function decadeGroups(albums: { id: string; releaseYear?: number }[]): { rows: { decade: string; count: number; ids: string[] }[]; missing: number; missingIds: string[] } {
+  const m = new Map<number, string[]>()
+  const missingIds: string[] = []
+  for (const a of albums) {
+    if (a.releaseYear === undefined) { missingIds.push(a.id); continue }
+    const d = Math.floor(a.releaseYear / 10) * 10
+    m.set(d, [...(m.get(d) ?? []), a.id])
+  }
+  return { rows: [...m].sort((a, b) => a[0] - b[0]).map(([d, ids]) => ({ decade: `${d}s`, count: ids.length, ids })), missing: missingIds.length, missingIds }
+}
+
+/** Ratings (canonical 0-10) in buckets 0-1 ... 9-10, with the albums in each. Unrated entries are ignored. */
+export function ratingGroups(reviews: { id: string; rating?: number }[]): { bucket: string; count: number; ids: string[] }[] {
+  const buckets = Array.from({ length: 10 }, () => [] as string[])
+  for (const r of reviews) if (r.rating !== undefined) buckets[Math.min(9, Math.max(0, Math.floor(r.rating)))]!.push(r.id)
+  return buckets.map((ids, i) => ({ bucket: `${i}–${i + 1}`, count: ids.length, ids }))
+}
+
+export interface MonthPurchases { records: { albumId: string; price: number }[]; gear: { name: string; price: number }[] }
+
+/** What was bought in each month (records and gear, in one currency), for tables that explain a chart. */
+export function purchasesByMonth(
+  copies: Array<PricedCopy & { albumId: string }>, gear: Array<PricedGear & { name: string }>, currency: string,
+): Map<string, MonthPurchases> {
+  const m = new Map<string, MonthPurchases>()
+  const at = (month: string) => { let e = m.get(month); if (!e) { e = { records: [], gear: [] }; m.set(month, e) } return e }
+  for (const c of copies) if (c.purchasePrice !== undefined && c.currency === currency && validMonth(c.purchaseDate)) at(c.purchaseDate!.slice(0, 7)).records.push({ albumId: c.albumId, price: c.purchasePrice })
+  for (const g of gear) if (g.purchasePrice !== undefined && g.currency === currency && validMonth(g.purchaseDate)) at(g.purchaseDate!.slice(0, 7)).gear.push({ name: g.name, price: g.purchasePrice })
+  return m
 }
 
 const monthIndex = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1
@@ -161,7 +211,7 @@ export function undatedCount(items: PricedCopy[] | PricedGear[], currency: strin
   return (items as PricedCopy[]).filter((x) => x.purchasePrice !== undefined && x.currency === currency && !validMonth(x.purchaseDate)).length
 }
 
-export interface PurchasePoint { t: number; date: string; price: number; title: string }
+export interface PurchasePoint { t: number; date: string; price: number; title: string; albumId?: string }
 
 /** One dot per priced, dated record purchase, for the "every purchase" plot. */
 export function purchasePoints(copies: Array<PricedCopy & { albumId: string }>, titleOf: (albumId: string) => string, currency: string): PurchasePoint[] {
@@ -169,7 +219,7 @@ export function purchasePoints(copies: Array<PricedCopy & { albumId: string }>, 
   for (const c of copies) {
     if (c.purchasePrice === undefined || c.currency !== currency || !c.purchaseDate || !/^\d{4}-\d{2}-\d{2}$/.test(c.purchaseDate)) continue
     const [y, m, d] = c.purchaseDate.split('-').map(Number) as [number, number, number]
-    out.push({ t: new Date(y, m - 1, d).getTime(), date: c.purchaseDate, price: c.purchasePrice, title: titleOf(c.albumId) })
+    out.push({ t: new Date(y, m - 1, d).getTime(), date: c.purchaseDate, price: c.purchasePrice, title: titleOf(c.albumId), albumId: c.albumId })
   }
   return out.sort((a, b) => a.t - b.t)
 }

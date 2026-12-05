@@ -1,6 +1,7 @@
 import { addDoc, deleteDoc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, where, type DocumentSnapshot, type Firestore } from 'firebase/firestore'
 import { userCol, userDoc } from '../firebase/paths'
 import { listeningSessionInputSchema, type ListeningSessionInput, type Stored } from './schemas'
+import { markDirty } from './publishQueue'
 
 export type StoredSession = Stored<ListeningSessionInput>
 
@@ -27,6 +28,7 @@ export async function listSessionsForAlbum(db: Firestore, uid: string, albumId: 
 
 export async function createSession(db: Firestore, uid: string, input: ListeningSessionInput): Promise<string> {
   const ref = await addDoc(userCol(db, uid, 'listeningSessions'), { ...listeningSessionInputSchema.parse(input), createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
+  markDirty('session', ref.id)
   return ref.id
 }
 
@@ -35,6 +37,7 @@ export async function updateSession(db: Firestore, uid: string, id: string, inpu
   const ref = userDoc(db, uid, 'listeningSessions', id)
   const existing = await getDoc(ref)
   await setDoc(ref, { ...listeningSessionInputSchema.parse(input), createdAt: existing.data()?.createdAt ?? serverTimestamp(), updatedAt: serverTimestamp() })
+  markDirty('session', id)
 }
 
-export const deleteSession = (db: Firestore, uid: string, id: string) => deleteDoc(userDoc(db, uid, 'listeningSessions', id))
+export const deleteSession = async (db: Firestore, uid: string, id: string) => { await deleteDoc(userDoc(db, uid, 'listeningSessions', id)); markDirty('session', id) }

@@ -10,6 +10,14 @@ React, TypeScript (strict), Vite, Tailwind 4, Firebase Auth + Firestore, hosted 
 - **Collection**: albums with one or more physical copies (pressing, condition, purchase details, location).
 - **Add albums** from **Discogs first**, with **MusicBrainz and Cover Art Archive as automatic backup**
   (search by album/artist, barcode or catalog number; pick the exact pressing). Manual entry always works.
+- **Barcode scanning** on the add page: point the camera at a record's barcode (or use a photo of it). It uses the
+  browser's built-in detector where available and a bundled decoder elsewhere; only barcodes with a valid check digit
+  are accepted, and UPC-A / EAN-13 spellings are both tried. The camera image never leaves your device.
+- **Wantlist recommendations**: five suggestions from your five latest listens and your wantlist (more by the same
+  artists, and records in the same styles and genres), ranked, with records you own, want or dismissed left out.
+  Discogs first (using its "want" counts), MusicBrainz tags as backup. "Add to wantlist" saves the album; "Choose pressing" opens the add page.
+- **Charts you can read as tables**: every chart has a Chart / Table toggle, and the table lists the vinyls behind each value.
+- **Logging streak and favourite genre** (from your last ten listens) on the dashboard and statistics pages.
 - **Discogs community info** on each album: rating, have/want counts, for sale, notes, credits, videos.
 - Reviews and ratings, wantlist (with "I bought it"), listening journal, gear and costs, price observations.
 - **Map** of where you buy records, **statistics** (spending, genres, decades, ratings), **dashboard**.
@@ -18,6 +26,37 @@ React, TypeScript (strict), Vite, Tailwind 4, Firebase Auth + Firestore, hosted 
 
 Prices are entered in one currency (USD). Currencies are never converted or added together; automatic
 conversion is not built yet.
+
+## Local development uses test data, not your live database
+
+`npm run dev` starts the **Firebase emulators** (Auth and Firestore, on your machine), fills them with sample
+data the first time, and runs the app against them. Nothing you do locally can change your published site.
+
+```bash
+npm run dev          # emulators + sample data + the app (needs Java, like npm run test:rules)
+npm run dev:fresh    # throw away your local test data and start over
+npm run dev:prod     # the dev server against your REAL database (asks for nothing else, so be careful)
+npm run emulator:seed:force   # re-create the sample data in already-running emulators
+```
+
+- Sign in locally with `owner@local.test` / `localpass123`. A green strip at the top says you are on test data.
+- Local changes are saved when you stop the server (Ctrl+C) and restored next time. Wait for the shell to finish after Ctrl+C.
+- The emulators use a copy of `firestore.rules` with the owner swapped for the test account (`.emulator/`, generated each run). Your real rules file is never modified, so local runs exercise the same rules you deploy.
+- `.env.emulator` (committed, no secrets) overrides your real `.env` in this mode, using a throwaway `demo-` project.
+- **Safety guard:** a plain `vite` dev server refuses to start against your real database unless you used `npm run dev:prod`, and a production build refuses to run if emulators are switched on.
+- Sample data lives in `src/dev/seedData.ts` and is written through the app's own repository code, so it is validated like real data.
+- Not verified by the author: the Firestore emulator itself (it needs a download that wasn't possible in the environment this was built in), so run `npm run dev` once and check the sample data appears.
+
+## Public by default
+
+A brand-new site starts **public**: every section, every field and every item. Anything you add or change is published
+automatically a few seconds after you save it (small targeted updates, not a full re-publish). Use **Admin** to hide items,
+switch sections or fields off, or go private. Sellers, private notes, addresses and your account details are never published.
+
+- If you already saved sharing settings (including "private"), they are left exactly as they are. Admin has a **Make everything public** button to opt in.
+- "Everything" includes ratings, review text, listening notes, Discogs numbers and **what you paid** (prices), because that is what public by default means here. Turn *Show prices* or any field off in Admin if you'd rather not share it.
+- Auto-publishing only runs in public-by-default mode. In "only the items I picked" mode, publishing stays a deliberate step.
+- Every save or delete announces itself to the publisher (`src/lib/publishQueue.ts`), and a test checks that no write function forgets to.
 
 ## Setup
 

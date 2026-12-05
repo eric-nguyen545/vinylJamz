@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from 'recharts'
 import { getDocs } from 'firebase/firestore'
 import { useAuth } from '../app/AuthContext'
-import { ChartCard } from '../components/ChartCard'
+import { ChartCard, type ChartItem } from '../components/ChartCard'
 import { PageHeader } from '../components/PageHeader'
 import { ErrorState, LoadingState } from '../components/States'
 import { getFirebase } from '../firebase/config'
@@ -16,7 +16,9 @@ import { collectionValue, TYPE_LABEL } from '../lib/pricing'
 import { listAllObservations, type StoredObservation } from '../lib/pricingRepo'
 import { averageRating, formatRating } from '../lib/rating'
 import { snapToReview, type StoredReview } from '../lib/reviewsRepo'
-import { copiesWithoutPrice, cumulativeInvestment, currenciesIn, decadeCounts, genreCounts, genrePie, gearWithoutPrice, investmentTotals, priciest, purchasePoints, ratingDistribution, spendingByMonth, spendingTotals, topArtists, undatedCount, type PurchasePoint } from '../lib/stats'
+import { copiesWithoutPrice, cumulativeInvestment, currenciesIn, decadeGroups, genreGroups, genreGroupsAll, gearWithoutPrice, investmentTotals, priciest, purchasePoints, purchasesByMonth, ratingGroups, spendingByMonth, spendingTotals, topArtists, undatedCount, type MonthPurchases, type PurchasePoint } from '../lib/stats'
+import { favoriteText, streakText } from '../components/InsightTiles'
+import { useListeningInsights } from '../lib/useListeningInsights'
 import { usePreferences } from '../lib/usePreferences'
 
 const GOLD = '#e3b04b'
@@ -48,6 +50,9 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
 
 function StatsBody({ uid }: { uid: string }) {
   const prefs = usePreferences(uid)
+  const insights = useListeningInsights(uid)
+  const streak = streakText(insights)
+  const favorite = favoriteText(insights)
   const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [currency, setCurrency] = useState<string | null>(null)
@@ -81,15 +86,14 @@ function StatsBody({ uid }: { uid: string }) {
       copies, totals, reviews,
       avg: averageRating(reviews.map((r) => r.rating)),
       rated: reviews.filter((r) => r.rating !== undefined).length,
-      favorites: reviews.filter((r) => r.isFavorite).length,
       noPrice: copiesWithoutPrice(copies),
-      decades: decadeCounts(data.albums),
-      genres: genreCounts(data.albums),
-      pie: genrePie(data.albums),
+      decades: decadeGroups(data.albums),
+      genres: genreGroupsAll(data.albums),
+      pie: genreGroups(data.albums),
       currencies: currenciesIn(copies, data.gear),
       gearNoPrice: gearWithoutPrice(data.gear),
       artists: topArtists(data.albums, 8),
-      ratings: ratingDistribution(reviews),
+      ratings: ratingGroups(reviews.map((r) => ({ id: r.id, rating: r.rating }))),
       albumsById: new Map(data.albums.map((a) => [a.id, a])),
       value: collectionValue(copies, data.observations),
     }
@@ -104,6 +108,20 @@ function StatsBody({ uid }: { uid: string }) {
   const priciestCopies = cur ? priciest(stats.copies, cur, 5) : []
   const cumulative = cur ? cumulativeInvestment(stats.copies, data.gear, cur) : []
   const points = cur ? purchasePoints(stats.copies, (id) => stats.albumsById.get(id)?.title ?? 'Album', cur) : []
+
+  // The vinyls (and gear) behind each chart value, for the table view.
+  const albumItem = (id: string, extra?: string): ChartItem => {
+    const a = stats.albumsById.get(id)
+    return { title: a?.title ?? 'Album', sub: [a?.artistNames.join(', '), extra].filter(Boolean).join(' · ') || undefined, href: `/collection/${id}` }
+  }
+  const albumItems = (ids: string[]) => ids.map((id) => albumItem(id))
+  const monthBuys = cur ? purchasesByMonth(stats.copies, data.gear, cur) : new Map<string, MonthPurchases>()
+  const priceText = (n: number) => (cur ? money(n, cur) : String(n))
+  const monthItems = (month: string, withGear = true): ChartItem[] => {
+    const b = monthBuys.get(month)
+    if (!b) return []
+    return [...b.records.map((r) => albumItem(r.albumId, priceText(r.price))), ...(withGear ? b.gear.map((g) => ({ title: g.name, sub: `gear · ${priceText(g.price)}` })) : [])]
+  }
   const undated = cur ? undatedCount(stats.copies, cur) + undatedCount(data.gear, cur) : 0
 
   if (data.albums.length === 0 && data.gear.length === 0) {
@@ -115,9 +133,9 @@ function StatsBody({ uid }: { uid: string }) {
       <PageHeader title="Statistics" description="Everything here is calculated from your saved records. Missing data is left out, not guessed." />
       <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Tile label="Albums" value={String(data.albums.length)} />
-        <Tile label="Physical copies" value={String(stats.copies.length)} />
         <Tile label="Average rating" value={stats.avg === undefined ? 'None yet' : formatRating(stats.avg, 10)} sub={`${stats.rated} rated ${stats.rated === 1 ? 'album' : 'albums'}, 0–10 scale`} />
-        <Tile label="Favorites" value={String(stats.favorites)} />
+        <Tile label="Logging streak" value={streak.value} sub={streak.sub} />
+        <Tile label="Favorite genre now" value={favorite.value} sub={favorite.sub} />
       </dl>
 
       <section aria-labelledby="money-h" className="mt-8">
@@ -175,7 +193,7 @@ function StatsBody({ uid }: { uid: string }) {
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <div className="lg:col-span-2">
           <ChartCard title="Total invested over time" note={cur ? `Running total in ${cur}: records in gold, gear in blue, by purchase date.` : undefined} columns={['Month', 'Running total']}
-            rows={cumulative.map((m) => [m.month, cur ? `${money(m.total, cur)} (records ${money(m.records, cur)}, gear ${money(m.gear, cur)})` : String(m.total)])}>
+            rows={cumulative.map((m) => ({ label: m.month, value: cur ? `${money(m.total, cur)} (records ${money(m.records, cur)}, gear ${money(m.gear, cur)})` : String(m.total), items: monthItems(m.month) }))}>
             <ResponsiveContainer width="100%" height={300}>
               <AreaChart data={cumulative}><CartesianGrid stroke="#2e3140" vertical={false} /><XAxis dataKey="month" tick={axis} /><YAxis tick={axis} width={56} /><Tooltip {...tip} />
                 <Area type="monotone" dataKey="records" name="Records" stackId="1" stroke={GOLD} fill={GOLD} fillOpacity={0.55} isAnimationActive={false} />
@@ -184,13 +202,13 @@ function StatsBody({ uid }: { uid: string }) {
           </ChartCard>
         </div>
 
-        <ChartCard title="Spending by month" note={cur ? `In ${cur}, by purchase date.` : undefined} columns={['Month', 'Spent']} rows={monthly.map((m) => [m.month, cur ? money(m.total, cur) : String(m.total)])}>
+        <ChartCard title="Spending by month" note={cur ? `In ${cur}, by purchase date.` : undefined} columns={['Month', 'Spent']} rows={monthly.map((m) => ({ label: m.month, value: priceText(m.total), items: monthItems(m.month, false) }))}>
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={monthly}><CartesianGrid stroke="#2e3140" vertical={false} /><XAxis dataKey="month" tick={axis} /><YAxis tick={axis} width={48} /><Tooltip {...tip} /><Bar dataKey="total" fill={GOLD} radius={[4, 4, 0, 0]} isAnimationActive={false} /></BarChart>
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Every record purchase" note={cur ? `Each dot is one copy you bought, in ${cur}.` : undefined} columns={['Date', 'Album and price']} rows={points.map((p, i) => [`${p.date} #${i + 1}`, `${p.title}, ${cur ? money(p.price, cur) : p.price}`])}>
+        <ChartCard title="Every record purchase" note={cur ? `Each dot is one copy you bought, in ${cur}.` : undefined} columns={['Date', 'Album and price']} rows={points.map((p, i) => ({ label: `${p.date} #${i + 1}`, value: priceText(p.price), items: [{ title: p.title, href: p.albumId ? `/collection/${p.albumId}` : undefined }] }))}>
           <ResponsiveContainer width="100%" height={260}>
             <ScatterChart><CartesianGrid stroke="#2e3140" />
               <XAxis type="number" dataKey="t" name="Date" domain={['dataMin', 'dataMax']} scale="time" tick={axis} tickFormatter={(t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', year: '2-digit' })} />
@@ -204,7 +222,7 @@ function StatsBody({ uid }: { uid: string }) {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Genres you own" note="Each album counts once, under its first genre, so the slices add up to your collection." columns={['Genre', 'Albums']} rows={stats.pie.map((g) => [g.name, g.count])}>
+        <ChartCard title="Genres you own" note="Each album counts once, under its first genre, so the slices add up to your collection." columns={['Genre', 'Albums']} rows={stats.pie.map((g) => ({ label: g.name, value: g.count, items: albumItems(g.ids) }))}>
           <div className="flex flex-col items-center gap-4 sm:flex-row">
             <ResponsiveContainer width="100%" height={240}>
               <PieChart><Tooltip {...tip} />
@@ -218,19 +236,19 @@ function StatsBody({ uid }: { uid: string }) {
           </div>
         </ChartCard>
 
-        <ChartCard title="Albums by decade" note={stats.decades.missing ? `${stats.decades.missing} without a release year are left out.` : undefined} columns={['Decade', 'Albums']} rows={stats.decades.rows.map((d) => [d.decade, d.count])}>
+        <ChartCard title="Albums by decade" note={stats.decades.missing ? `${stats.decades.missing} without a release year are left out.` : undefined} columns={['Decade', 'Albums']} rows={stats.decades.rows.map((d) => ({ label: d.decade, value: d.count, items: albumItems(d.ids) }))}>
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={stats.decades.rows}><CartesianGrid stroke="#2e3140" vertical={false} /><XAxis dataKey="decade" tick={axis} /><YAxis allowDecimals={false} tick={axis} width={32} /><Tooltip {...tip} /><Bar dataKey="count" fill={GOLD} radius={[4, 4, 0, 0]} isAnimationActive={false} /></BarChart>
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="All genres, ranked" note="An album with several genres counts toward each." columns={['Genre', 'Albums']} rows={stats.genres.map((g) => [g.name, g.count])}>
+        <ChartCard title="All genres, ranked" note="An album with several genres counts toward each." columns={['Genre', 'Albums']} rows={stats.genres.map((g) => ({ label: g.name, value: g.count, items: albumItems(g.ids) }))}>
           <ResponsiveContainer width="100%" height={Math.max(180, stats.genres.length * 30)}>
             <BarChart data={stats.genres} layout="vertical"><CartesianGrid stroke="#2e3140" horizontal={false} /><XAxis type="number" allowDecimals={false} tick={axis} /><YAxis type="category" dataKey="name" tick={axis} width={96} /><Tooltip {...tip} /><Bar dataKey="count" fill={GOLD} radius={[0, 4, 4, 0]} isAnimationActive={false} /></BarChart>
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Rating distribution" note="Rated albums only, on the 0–10 scale." columns={['Rating', 'Albums']} rows={stats.rated ? stats.ratings.map((r) => [r.bucket, r.count]) : []}>
+        <ChartCard title="Rating distribution" note="Rated albums only, on the 0–10 scale." columns={['Rating', 'Albums']} rows={stats.rated ? stats.ratings.map((r) => ({ label: r.bucket, value: r.count, items: albumItems(r.ids) })) : []}>
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={stats.ratings}><CartesianGrid stroke="#2e3140" vertical={false} /><XAxis dataKey="bucket" tick={axis} /><YAxis allowDecimals={false} tick={axis} width={32} /><Tooltip {...tip} /><Bar dataKey="count" fill={GOLD} radius={[4, 4, 0, 0]} isAnimationActive={false} /></BarChart>
           </ResponsiveContainer>

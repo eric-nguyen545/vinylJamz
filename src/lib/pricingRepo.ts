@@ -1,6 +1,7 @@
 import { addDoc, deleteDoc, deleteField, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, where, type DocumentSnapshot, type Firestore } from 'firebase/firestore'
 import { pricingSettingsDoc, userCol, userDoc } from '../firebase/paths'
 import { priceObservationInputSchema, pricingSettingsSchema, type AlbumInput, type PriceObservationInput, type PricingSettings, type Stored } from './schemas'
+import { markDirty } from './publishQueue'
 
 export type StoredObservation = Stored<PriceObservationInput>
 
@@ -34,6 +35,7 @@ export async function setDiscogsRelease(db: Firestore, uid: string, albumId: str
   await updateDoc(userDoc(db, uid, 'albums', albumId), {
     discogsReleaseId: releaseId ?? deleteField(), updatedAt: serverTimestamp(),
   })
+  markDirty('album', albumId)
 }
 
 export async function loadPricingSettings(db: Firestore, uid: string): Promise<PricingSettings> {
@@ -47,4 +49,5 @@ export const savePricingSettings = (db: Firestore, uid: string, s: PricingSettin
 
 export async function saveDiscogsStats(db: Firestore, uid: string, albumId: string, stats: NonNullable<AlbumInput['discogsStats']>): Promise<void> {
   await updateDoc(userDoc(db, uid, 'albums', albumId), { discogsStats: stats, updatedAt: serverTimestamp() })
+  markDirty('album', albumId)
 }

@@ -10,8 +10,10 @@ import { getFirebase } from '../firebase/config'
 import { listGear } from '../lib/gearRepo'
 import { listLocations } from '../lib/locationsRepo'
 import { generateShareId } from '../lib/publicProjection'
-import { deletePublicData, listOwnedAlbums, listPublishedIds, loadSharing, publishSite, saveSharing, type OwnerData } from '../lib/publicRepo'
-import { defaultPublicFieldOptions, defaultPublicSections, PUBLIC_SECTIONS, type PublicFieldOptions, type PublicSection, type PublicSections, type SharingSettings, type VisibilityMode } from '../lib/schemas'
+import { ensureDefaultSite } from '../lib/publicDefaults'
+import { usePublishStatus } from '../lib/publishStatus'
+import { deletePublicData, listOwnedAlbums, listPublishedIds, loadSharing, publishSite, saveSharing, selectionFor, type OwnerData } from '../lib/publicRepo'
+import { allPublicFieldOptions, allPublicSections, defaultPublicFieldOptions, defaultPublicSections, defaultSharingSettings, emptyHiddenLists, PUBLIC_SECTIONS, type Hidden, type PublicFieldOptions, type PublicSection, type PublicSections, type SharingSettings, type VisibilityMode } from '../lib/schemas'
 import { buildShareUrl, buildSiteUrl } from '../lib/shareUrl'
 import { listWantlist } from '../lib/wantlistRepo'
 import { GEAR_CATEGORY_LABEL } from '../lib/gearForm'
@@ -67,20 +69,29 @@ function AdminBody({ uid }: { uid: string }) {
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState<string | null>(null)
-  const [confirm, setConfirm] = useState<'public' | 'rotate' | 'wipe' | null>(null)
+  const [confirm, setConfirm] = useState<'public' | 'rotate' | 'wipe' | 'everything' | null>(null)
+  const [publicByDefault, setPublicByDefault] = useState(true)
+  const publishStatus = usePublishStatus()
 
   useEffect(() => {
     let cancelled = false
     async function load() {
       try {
+        // First run creates the public-by-default site; awaiting it here avoids creating a second one from this page.
+        await ensureDefaultSite(db, uid).catch(() => null)
         const [albums, wantlist, gear, locations, s] = await Promise.all([listOwnedAlbums(db, uid), listWantlist(db, uid), listGear(db, uid), listLocations(db, uid), loadSharing(db, uid)])
         const published = s ? await listPublishedIds(db, s.shareId).catch(() => null) : null
         if (cancelled) return
         setData({ albums, wantlist, gear, locations })
         setSettings(s)
-        if (s) { setMode(s.mode); setName(s.displayName); setBio(s.bio ?? ''); setSections(s.sections); setFields(s.fieldOptions) }
+        if (s) { setMode(s.mode); setName(s.displayName); setBio(s.bio ?? ''); setSections(s.sections); setFields(s.fieldOptions); setPublicByDefault(s.publicByDefault) }
         const keep = (ids: string[] | undefined, valid: { id: string }[]) => new Set((ids ?? []).filter((id) => valid.some((v) => v.id === id)))
-        setPicks({ albums: keep(published?.albums, albums), wantlist: keep(published?.wantlist, wantlist), gear: keep(published?.gear, gear), places: keep(published?.places, locations) })
+        const placed = locations.filter((l) => l.latitude !== undefined && l.longitude !== undefined)
+        // Public by default: everything is public except what was hidden. Otherwise: exactly what was published.
+        const everything = (valid: { id: string }[], hidden: string[]) => new Set(valid.map((v) => v.id).filter((id) => !hidden.includes(id)))
+        setPicks(s?.publicByDefault
+          ? { albums: everything(albums, s.hidden.albums), wantlist: everything(wantlist, s.hidden.wantlist), gear: everything(gear, s.hidden.gear), places: everything(placed, s.hidden.places) }
+          : { albums: keep(published?.albums, albums), wantlist: keep(published?.wantlist, wantlist), gear: keep(published?.gear, gear), places: keep(published?.places, locations) })
       } catch (e) { if (!cancelled) setLoadError(e instanceof Error ? e.message : 'Could not load admin data.') }
     }
     void load()
@@ -108,7 +119,18 @@ function AdminBody({ uid }: { uid: string }) {
     try { await fn() } catch (e) { setError(e instanceof Error ? e.message : 'That action failed.') } finally { setBusy(false); setConfirm(null) }
   }
 
-  const draft = (shareId: string): SharingSettings => ({ shareId, mode, displayName: name.trim() || 'My vinyl collection', bio: bio.trim() || undefined, sections, fieldOptions: fields })
+  /** The items to keep private: everything that isn't ticked, when public by default. */
+  const hiddenNow = (): Hidden => {
+    if (!publicByDefault || !data) return emptyHiddenLists()
+    const notPicked = (ids: string[], picked: Set<string>) => ids.filter((id) => !picked.has(id))
+    return {
+      albums: notPicked(data.albums.map((a) => a.id), picks.albums),
+      wantlist: notPicked(data.wantlist.map((w) => w.id), picks.wantlist),
+      gear: notPicked(data.gear.map((g) => g.id), picks.gear),
+      places: notPicked(data.locations.filter((l) => l.latitude !== undefined && l.longitude !== undefined).map((l) => l.id), picks.places),
+    }
+  }
+  const draft = (shareId: string): SharingSettings => ({ shareId, mode, displayName: name.trim() || 'My vinyl collection', bio: bio.trim() || undefined, sections, fieldOptions: fields, publicByDefault, hidden: hiddenNow() })
   const selection = () => ({ albums: [...picks.albums], wantlist: [...picks.wantlist], gear: [...picks.gear], places: [...picks.places] })
 
   const apply = () => run(async () => {
@@ -120,6 +142,17 @@ function AdminBody({ uid }: { uid: string }) {
     setNotice(mode === 'off'
       ? 'Everything is private now. Nothing is readable without your login.'
       : `Published: ${r.albums.published} albums, ${r.wantlist.published} wantlist items, ${r.listens.published} listens, ${r.gear.published} gear items, ${r.places.published} places.`)
+  })
+
+  /** One click for anyone who saved private settings earlier: public site, every section and field, every item. */
+  const makeEverythingPublic = () => run(async () => {
+    if (!data) return
+    const next: SharingSettings = { ...defaultSharingSettings(settings?.shareId ?? generateShareId()), displayName: name.trim() || 'My vinyl collection', bio: bio.trim() || undefined }
+    await saveSharing(db, uid, next)
+    const r = await publishSite(db, uid, next, selectionFor(next, data, { albums: [], wantlist: [], gear: [], places: [] }), data)
+    setSettings(next); setMode('public'); setSections({ ...allPublicSections }); setFields({ ...allPublicFieldOptions }); setPublicByDefault(true)
+    setPicks({ albums: new Set(data.albums.map((a) => a.id)), wantlist: new Set(data.wantlist.map((w) => w.id)), gear: new Set(data.gear.map((g) => g.id)), places: new Set(data.locations.filter((l) => l.latitude !== undefined && l.longitude !== undefined).map((l) => l.id)) })
+    setNotice(`Everything is public now: ${r.albums.published} albums, ${r.wantlist.published} wantlist items, ${r.listens.published} listens, ${r.gear.published} gear items, ${r.places.published} places. New items are published automatically.`)
   })
 
   const rotate = () => run(async () => {
@@ -154,7 +187,7 @@ function AdminBody({ uid }: { uid: string }) {
 
   return (
     <>
-      <PageHeader title="Admin" description="Choose what the world can see. Everything is private until you say otherwise, and nothing can be edited without your login." />
+      <PageHeader title="Admin" description="Your site is public by default; hide anything you don’t want shared. Nothing can be edited without your login." />
       {error && <div className="mb-6"><ErrorState message={error} /></div>}
       {notice && <p role="status" className="mb-6 rounded-lg bg-ok/10 p-3 text-sm text-ok">{notice}</p>}
 
@@ -169,6 +202,27 @@ function AdminBody({ uid }: { uid: string }) {
           ))}
         </div>
       </fieldset>
+
+      <section aria-labelledby="pbd-h" className="mb-10 rounded-2xl bg-sleeve p-5">
+        <h2 id="pbd-h" className="text-xl font-medium">Public by default</h2>
+        <label className="mt-3 flex cursor-pointer items-start gap-3">
+          <input type="checkbox" checked={publicByDefault} onChange={(e) => {
+            setPublicByDefault(e.target.checked)
+            if (e.target.checked && data) setPicks({ albums: new Set(data.albums.map((a) => a.id)), wantlist: new Set(data.wantlist.map((w) => w.id)), gear: new Set(data.gear.map((g) => g.id)), places: new Set(data.locations.filter((l) => l.latitude !== undefined && l.longitude !== undefined).map((l) => l.id)) })
+          }} className="mt-1 size-4 accent-[var(--color-label)]" />
+          <span><span className="font-medium">Everything is public unless I hide it, and changes publish automatically</span>
+            <span className="block text-sm text-dust">New albums, wantlist items, gear and places appear on your site a few seconds after you save them. Untick items in the lists below to keep them private. Sellers, private notes, addresses and your account details are never published.</span></span>
+        </label>
+        <p role="status" className="mt-3 text-sm text-dust">
+          {publishStatus.state === 'pending' && `Waiting to publish ${publishStatus.pending ?? 0} ${publishStatus.pending === 1 ? 'change' : 'changes'}…`}
+          {publishStatus.state === 'publishing' && 'Publishing your latest changes…'}
+          {publishStatus.state === 'idle' && (publishStatus.at ? `Last automatic update: ${new Date(publishStatus.at).toLocaleTimeString()}. ${publishStatus.message ?? ''}` : 'Changes you make will be published automatically.')}
+          {publishStatus.state === 'error' && <span className="text-bad">Couldn’t update the public site: {publishStatus.message}. It will retry with your next change, or press Save and publish below.</span>}
+        </p>
+        {!(settings?.publicByDefault && settings.mode === 'public' && PUBLIC_SECTIONS.every((k) => settings.sections[k])) && (
+          <button disabled={busy} onClick={() => setConfirm('everything')} className="mt-3 rounded-lg bg-sleeve-hi px-4 py-2 text-sm font-medium hover:bg-groove">Make everything public</button>
+        )}
+      </section>
 
       {(siteUrl || unlistedUrl) && settings && (
         <section aria-labelledby="links-h" className="mb-10 rounded-2xl bg-sleeve p-5">
@@ -253,6 +307,9 @@ function AdminBody({ uid }: { uid: string }) {
 
       <ConfirmDialog open={confirm === 'public'} title="Make the website public?" confirmLabel="Publish" busy={busy} onCancel={() => setConfirm(null)} onConfirm={() => void apply()}>
         Anyone on the internet will be able to open your site’s front page and see what you’ve chosen to share. Editing still needs your login. You can switch back to Private at any time.
+      </ConfirmDialog>
+      <ConfirmDialog open={confirm === 'everything'} title="Make everything public?" confirmLabel="Make everything public" busy={busy} onCancel={() => setConfirm(null)} onConfirm={() => void makeEverythingPublic()}>
+        Your whole site goes public: every album, wantlist item, listen, gear item and place, with ratings, reviews, listening notes, Discogs numbers and what you paid. Sellers, private notes and addresses stay private. You can switch any of it off afterwards.
       </ConfirmDialog>
       <ConfirmDialog open={confirm === 'rotate'} title="Create a new link?" confirmLabel="Create new link" destructive busy={busy} onCancel={() => setConfirm(null)} onConfirm={() => void rotate()}>
         The current links stop working immediately. Anyone you shared them with will need the new ones.

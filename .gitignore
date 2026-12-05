@@ -3,8 +3,14 @@ dist
 .env
 .env.*
 !.env.example
+!.env.emulator
+!.env.proddev
 *.local
 .firebase
 firebase-debug.log
 firestore-debug.log
 coverage
+
+# Local emulator data and generated rules
+.emulator/
+.emulator-data/

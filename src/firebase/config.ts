@@ -1,6 +1,7 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app'
 import { getAuth, connectAuthEmulator, type Auth } from 'firebase/auth'
 import { initializeFirestore, connectFirestoreEmulator, type Firestore } from 'firebase/firestore'
+import { assertSafeEnvironment } from '../lib/envMode'
 
 const env = import.meta.env
 
@@ -31,6 +32,7 @@ let cached: { app: FirebaseApp; auth: Auth; db: Firestore } | null = null
 export function getFirebase() {
   if (cached) return cached
   if (!isFirebaseConfigured) throw new Error('Firebase is not configured. Copy .env.example to .env and fill it in.')
+  assertSafeEnvironment(env)
   const app = getApps()[0] ?? initializeApp(firebaseConfig)
   const auth = getAuth(app)
   const db = initializeFirestore(app, { ignoreUndefinedProperties: true })

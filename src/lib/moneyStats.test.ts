@@ -79,3 +79,52 @@ describe('purchasePoints', () => {
     expect(pts[0]!.t).toBeLessThan(pts[1]!.t)
   })
 })
+
+import { decadeGroups, genreGroups, genreGroupsAll, purchasesByMonth, ratingGroups } from './stats'
+
+describe('groups that carry the albums behind each value', () => {
+  const albums = [
+    { id: 'a', genres: ['Jazz', 'Bop'], releaseYear: 1959 }, { id: 'b', genres: ['jazz'], releaseYear: 1961 }, { id: 'c', genres: ['Rock'], releaseYear: 1969 },
+    { id: 'd', genres: [], releaseYear: undefined }, { id: 'e', genres: ['Funk'], releaseYear: 1975 },
+  ]
+  it('lists the albums in each pie slice, matching the counts', () => {
+    const g = genreGroups(albums)
+    expect(g.find((x) => x.name === 'Jazz')).toMatchObject({ count: 2, ids: ['a', 'b'] })
+    expect(g.find((x) => x.name === 'No genre')).toMatchObject({ count: 1, ids: ['d'] })
+    for (const slice of g) expect(slice.ids).toHaveLength(slice.count)
+  })
+  it('merges the tail into Other and keeps every album accounted for', () => {
+    const many = ['A', 'B', 'C', 'D', 'E'].flatMap((g, i) => Array.from({ length: 5 - i }, (_, j) => ({ id: `${g}${j}`, genres: [g] })))
+    const g = genreGroups(many, 2)
+    expect(g.map((x) => x.name)).toEqual(['A', 'B', 'Other'])
+    expect(g.at(-1)!.ids.sort()).toEqual(['C0', 'C1', 'C2', 'D0', 'D1', 'E0'])
+    expect(g.reduce((n, x) => n + x.count, 0)).toBe(many.length)
+  })
+  it('keeps genrePie compatible with the grouped version', () => {
+    expect(genrePie(albums)).toEqual(genreGroups(albums).map(({ name, count }) => ({ name, count })))
+  })
+  it('ranks every genre with the albums that have it (an album can appear under several)', () => {
+    const g = genreGroupsAll(albums)
+    expect(g[0]).toEqual({ name: 'jazz', count: 2, ids: ['a', 'b'] })
+    expect(g.find((x) => x.name === 'bop')!.ids).toEqual(['a'])
+  })
+  it('lists albums per decade and the ones with no year', () => {
+    const d = decadeGroups(albums)
+    expect(d.rows.map((r) => [r.decade, r.ids])).toEqual([['1950s', ['a']], ['1960s', ['b', 'c']], ['1970s', ['e']]])
+    expect(d.missing).toBe(1); expect(d.missingIds).toEqual(['d'])
+  })
+  it('lists albums per rating bucket, ignoring unrated ones', () => {
+    const r = ratingGroups([{ id: 'a', rating: 9.5 }, { id: 'b', rating: 9.1 }, { id: 'c', rating: 10 }, { id: 'd', rating: 3 }, { id: 'e' }])
+    expect(r[9]).toEqual({ bucket: '9–10', count: 3, ids: ['a', 'b', 'c'] })
+    expect(r[3]!.ids).toEqual(['d'])
+    expect(r.reduce((n, x) => n + x.count, 0)).toBe(4)
+  })
+  it('lists what was bought each month in one currency', () => {
+    const copies = [{ albumId: 'a', purchasePrice: 20, currency: 'USD', purchaseDate: '2025-01-05' }, { albumId: 'b', purchasePrice: 9, currency: 'EUR', purchaseDate: '2025-01-09' }, { albumId: 'c', purchasePrice: 15, currency: 'USD', purchaseDate: '2025-02-01' }, { albumId: 'd', purchasePrice: 5, currency: 'USD' }]
+    const gear = [{ name: 'Cartridge', category: 'cartridge', purchasePrice: 100, currency: 'USD', purchaseDate: '2025-01-20' }]
+    const m = purchasesByMonth(copies, gear, 'USD')
+    expect([...m.keys()]).toEqual(['2025-01', '2025-02'])
+    expect(m.get('2025-01')).toEqual({ records: [{ albumId: 'a', price: 20 }], gear: [{ name: 'Cartridge', price: 100 }] })
+    expect(m.get('2025-02')!.records).toEqual([{ albumId: 'c', price: 15 }])
+  })
+})

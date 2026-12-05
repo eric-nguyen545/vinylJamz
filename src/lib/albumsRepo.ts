@@ -8,6 +8,7 @@ import {
   type AlbumInput, type CopyInput, type Stored,
 } from './schemas'
 import { classifyDuplicates, makeNormalizedKey, type DuplicateMatch } from './normalize'
+import { markDirty } from './publishQueue'
 
 export class AlbumExistsError extends Error {
   albumId: string
@@ -73,6 +74,7 @@ export async function createAlbum(
     batch.set(copyRef, { ...copyInputSchema.parse({ ...copyInput, albumId: albumRef.id }), createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
   }
   await batch.commit()
+  markDirty('album', albumRef.id)
   return { albumId: albumRef.id, copyId }
 }
 
@@ -88,6 +90,7 @@ export async function addCopy(db: Firestore, uid: string, albumId: string, copyI
     tx.set(copyRef, { ...parsed, createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
     tx.update(albumRef, { copyCount: count + 1, owned: true, archived: false, updatedAt: serverTimestamp() })
   })
+  markDirty('album', albumId)
   return copyRef.id
 }
 
@@ -100,6 +103,7 @@ export async function updateCopy(db: Firestore, uid: string, albumId: string, co
   const batch = writeBatch(db)
   batch.set(ref, { ...parsed, createdAt, updatedAt: serverTimestamp() })
   await batch.commit()
+  markDirty('album', albumId)
 }
 
 export async function deleteCopy(db: Firestore, uid: string, albumId: string, copyId: string) {
@@ -111,10 +115,12 @@ export async function deleteCopy(db: Firestore, uid: string, albumId: string, co
     tx.delete(copyRef)
     if (snap.exists()) tx.update(albumRef, { copyCount: Math.max(0, count - 1), owned: count - 1 > 0, updatedAt: serverTimestamp() })
   })
+  markDirty('album', albumId)
 }
 
 export async function setArchived(db: Firestore, uid: string, albumId: string, archived: boolean) {
   await updateDoc(userDoc(db, uid, 'albums', albumId), { archived, updatedAt: serverTimestamp() })
+  markDirty('album', albumId)
 }
 
 export async function listCopies(db: Firestore, uid: string, albumId: string): Promise<StoredCopy[]> {
@@ -134,5 +140,7 @@ export async function deleteAlbumWithCopies(db: Firestore, uid: string, albumId:
   batch.delete(userDoc(db, uid, 'reviews', albumId))
   batch.delete(userDoc(db, uid, 'albums', albumId))
   await batch.commit()
+  markDirty('album', albumId)
+  related[1]!.docs.forEach((d) => markDirty('session', d.id))
   return related[0]!.size
 }

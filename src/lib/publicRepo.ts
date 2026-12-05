@@ -4,12 +4,12 @@ import {
 import { PUBLIC_SUBS, publicCollectionDoc, publicSiteDoc, publicSubCol, publicSubDoc, sharingDoc, userCol, type PublicSub } from '../firebase/paths'
 import { buildPublicAlbum, buildPublicGear, buildPublicListen, buildPublicPlace, buildPublicWant } from './publicProjection'
 import { snapToAlbum, snapToCopy, type StoredAlbum } from './albumsRepo'
-import type { StoredGear } from './gearRepo'
-import type { StoredLocation } from './locationsRepo'
+import { listGear, type StoredGear } from './gearRepo'
+import { listLocations, type StoredLocation } from './locationsRepo'
 import { snapToReview } from './reviewsRepo'
 import { listSessions } from './sessionsRepo'
 import { sharingSettingsSchema, type CopyInput, type ReviewInput, type SharingSettings } from './schemas'
-import type { StoredWant } from './wantlistRepo'
+import { listWantlist, type StoredWant } from './wantlistRepo'
 
 export async function loadSharing(db: Firestore, uid: string): Promise<SharingSettings | null> {
   const snap = await getDoc(sharingDoc(db, uid))
@@ -60,6 +60,12 @@ export async function setSiteMode(db: Firestore, s: SharingSettings): Promise<vo
     enabled: s.mode !== 'off', displayName: s.displayName, ...(s.bio ? { bio: s.bio } : {}), sections: s.sections, updatedAt: serverTimestamp(),
   })
   await setDoc(publicSiteDoc(db), { enabled: s.mode === 'public', shareId: s.mode === 'public' ? s.shareId : '', updatedAt: serverTimestamp() })
+}
+
+/** Everything the owner has that could be published. */
+export async function loadOwnerData(db: Firestore, uid: string): Promise<OwnerData> {
+  const [albums, wantlist, gear, locations] = await Promise.all([listOwnedAlbums(db, uid), listWantlist(db, uid), listGear(db, uid), listLocations(db, uid)])
+  return { albums, wantlist, gear, locations }
 }
 
 export interface OwnerData { albums: StoredAlbum[]; wantlist: StoredWant[]; gear: StoredGear[]; locations: StoredLocation[] }
@@ -128,3 +134,28 @@ export async function deletePublicData(db: Firestore, shareId: string): Promise<
   }
   await deleteDoc(publicCollectionDoc(db, shareId))
 }
+
+const hasPosition = (l: Pick<StoredLocation, 'latitude' | 'longitude'>) => l.latitude !== undefined && l.longitude !== undefined
+
+/** Which items are public. In public-by-default mode that is everything except the hidden ones; otherwise exactly `current`. */
+export function selectionFor(s: Pick<SharingSettings, 'publicByDefault' | 'hidden'>, data: OwnerData, current: Selection): Selection {
+  if (!s.publicByDefault) return current
+  const keep = (ids: string[], hidden: string[]) => { const h = new Set(hidden); return ids.filter((id) => !h.has(id)) }
+  return {
+    albums: keep(data.albums.map((a) => a.id), s.hidden.albums),
+    wantlist: keep(data.wantlist.map((w) => w.id), s.hidden.wantlist),
+    gear: keep(data.gear.map((g) => g.id), s.hidden.gear),
+    places: keep(data.locations.filter(hasPosition).map((l) => l.id), s.hidden.places),
+  }
+}
+
+type Visibility = Pick<SharingSettings, 'mode' | 'sections' | 'hidden'>
+
+/** Public-by-default rules, one record at a time (used for small updates after a save). */
+export const isAlbumPublic = (s: Visibility, a: Pick<StoredAlbum, 'owned' | 'archived'> | null, id: string): boolean =>
+  !!a && s.mode !== 'off' && s.sections.collection && a.owned && !a.archived && !s.hidden.albums.includes(id)
+export const isWantPublic = (s: Visibility, exists: boolean, id: string): boolean => exists && s.mode !== 'off' && s.sections.wantlist && !s.hidden.wantlist.includes(id)
+export const isGearPublic = (s: Visibility, exists: boolean, id: string): boolean => exists && s.mode !== 'off' && s.sections.gear && !s.hidden.gear.includes(id)
+export const isPlacePublic = (s: Visibility, l: Pick<StoredLocation, 'latitude' | 'longitude'> | null, id: string): boolean =>
+  !!l && hasPosition(l) && s.mode !== 'off' && s.sections.places && !s.hidden.places.includes(id)
+export const isListenPublic = (s: Visibility, albumIsPublic: boolean): boolean => albumIsPublic && s.mode !== 'off' && s.sections.journal

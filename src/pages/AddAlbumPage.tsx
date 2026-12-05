@@ -1,6 +1,8 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../app/AuthContext'
+import { Camera } from 'lucide-react'
+import { BarcodeScanner } from '../components/BarcodeScanner'
 import { PageHeader } from '../components/PageHeader'
 import { ErrorState, LoadingState } from '../components/States'
 import { AlbumArtwork } from '../components/AlbumArtwork'
@@ -10,6 +12,7 @@ import { WantlistFields } from '../components/WantlistFields'
 import { Field, inputClass } from '../components/Field'
 import { getFirebase } from '../firebase/config'
 import { AlbumExistsError, addCopy, createAlbum, findDuplicates } from '../lib/albumsRepo'
+import { barcodeVariants, normalizeBarcode } from '../lib/barcode'
 import {
   copyToForm, draftToForm, emptyAlbumBase, emptyAlbumForm, formToAlbum, formToCopy,
   type AlbumBase, type AlbumFormState, type CopyFormState, type FormErrors,
@@ -58,6 +61,7 @@ function AddAlbum({ uid }: { uid: string }) {
   const [mode, setMode] = useState<SearchMode>('text')
   const [text, setText] = useState('')
   const [results, setResults] = useState<AlbumSearchResult[] | null>(null)
+  const [scanning, setScanning] = useState(false)
 
   // confirm
   const [albumForm, setAlbumForm] = useState<AlbumFormState>(emptyAlbumForm())
@@ -72,11 +76,38 @@ function AddAlbum({ uid }: { uid: string }) {
   const currentCopy = copyForm ?? copyToForm({}, prefs.defaultCurrency)
   const currentWant: WantFormState = { ...(wantForm ?? emptyWantForm(prefs.defaultCurrency)), desiredReleaseId: (wantForm ?? emptyWantForm()).desiredReleaseId || currentCopy.releaseId }
 
+  /** Barcodes are tried as typed, then as the other UPC/EAN spelling, so a 12-digit UPC still finds a 13-digit listing. */
+  async function doSearch(q: string, m: SearchMode) {
+    setBusy(true); setError(null); setResults(null); setFallbackNotice(null)
+    try {
+      let found: AlbumSearchResult[] = []
+      for (const variant of m === 'barcode' ? barcodeVariants(q) : [q]) {
+        found = await provider.searchAlbums(variant, m)
+        if (found.length) break
+      }
+      setResults(found)
+    } catch (err) { setError(errMsg(err)) } finally { setBusy(false) }
+  }
+
   async function runSearch(e: FormEvent) {
     e.preventDefault()
-    setBusy(true); setError(null); setResults(null); setFallbackNotice(null)
-    try { setResults(await provider.searchAlbums(text, mode)) } catch (err) { setError(errMsg(err)) } finally { setBusy(false) }
+    await doSearch(text, mode)
   }
+
+  function onScanned(code: string) {
+    setScanning(false); setMode('barcode'); setText(code)
+    void doSearch(code, 'barcode')
+  }
+
+  // Links such as /collection/add?q=Artist+Title (used by wantlist recommendations) search straight away, once.
+  const initialQuery = params.get('q')
+  const autoSearched = useRef(false)
+  const searchNow = useEffectEvent((q: string) => { setText(q); void doSearch(q, 'text') })
+  useEffect(() => {
+    if (!initialQuery || autoSearched.current || discogsSettings === null) return
+    autoSearched.current = true
+    void Promise.resolve().then(() => searchNow(initialQuery))
+  }, [initialQuery, discogsSettings])
 
   function startManual(prefill?: Partial<AlbumFormState>) {
     setAlbumForm({ ...emptyAlbumForm(), ...prefill }); setBase(emptyAlbumBase())
@@ -184,12 +215,16 @@ function AddAlbum({ uid }: { uid: string }) {
               <input className={inputClass} value={text} onChange={(e) => setText(e.target.value)} required />
             </Field>
             <button type="submit" disabled={busy || discogsSettings === null} className="rounded-lg bg-label px-5 py-2.5 font-semibold text-label-ink disabled:opacity-50">Search</button>
+            <button type="button" onClick={() => setScanning((v) => !v)} aria-expanded={scanning} className="inline-flex items-center gap-2 rounded-lg bg-sleeve-hi px-4 py-2.5 font-medium hover:bg-groove"><Camera aria-hidden className="size-4" /> {scanning ? 'Hide scanner' : 'Scan barcode'}</button>
           </form>
+          {mode === 'barcode' && text.trim() && !normalizeBarcode(text) && (
+            <p role="status" className="mt-2 text-sm text-warn">That doesn’t look like a valid barcode (8, 12 or 13 digits with a matching check digit). Double-check the number, or scan it.</p>
+          )}
+          {scanning && <div className="mt-4"><BarcodeScanner onDetected={onScanned} onClose={() => setScanning(false)} /></div>}
           <p className="mt-3 text-sm text-dust">
             {discogsAuth
               ? 'Searching Discogs first, with MusicBrainz and Cover Art Archive as backup.'
               : <>Discogs isn’t connected, so searches use MusicBrainz and Cover Art Archive. Add your Discogs credentials in <Link to="/settings" className="text-label underline underline-offset-4">Settings</Link> to search Discogs first.</>}
-            {' '}Camera scanning isn’t available yet; type the barcode number instead.
           </p>
           {fallbackNotice && <p role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm">{fallbackNotice}</p>}
           {busy && <div className="mt-6"><LoadingState label={discogsAuth ? 'Searching Discogs' : 'Searching MusicBrainz'} /></div>}
