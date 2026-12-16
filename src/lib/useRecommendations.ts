@@ -30,6 +30,9 @@ export function useRecommendations(uid: string, wants: StoredWant[] | null, auth
   const dismissed = useRef<string[]>([])
   const skipNext = useRef(false)
   const wantIds = wants ? wants.map((w) => w.id).join(',') : null
+  const authToken = auth && 'token' in auth ? auth.token : undefined
+  const authKey = auth && 'key' in auth ? auth.key : undefined
+  const authSecret = auth && 'secret' in auth ? auth.secret : undefined
 
   const load = useEffectEvent(async (cancelled: () => boolean) => {
     if (!wants) return
@@ -66,7 +69,7 @@ export function useRecommendations(uid: string, wants: StoredWant[] | null, auth
     let cancelled = false
     void Promise.resolve().then(() => load(() => cancelled))
     return () => { cancelled = true }
-  }, [uid, ready, wantIds, variant, auth])
+  }, [uid, ready, wantIds, variant, authToken, authKey, authSecret])
 
   const repick = useCallback(() => {
     if (!pool.current) return
